@@ -2,8 +2,9 @@ name: Refresh BCB data
 
 on:
   schedule:
-    # Todo dia, do dia 5 ao 20, às 12:00 UTC (09:00 em São Paulo)
-    - cron: "0 12 5-20 * *"
+    # Uma vez por mês: dia 5, às 12:00 UTC (09:00 em São Paulo).
+    # O GitHub costuma atrasar runs agendados em algumas horas — é normal.
+    - cron: "0 12 5 * *"
   workflow_dispatch: # permite rodar manualmente pela aba Actions
 
 permissions:
@@ -20,12 +21,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install dependencies (if any)
         run: |

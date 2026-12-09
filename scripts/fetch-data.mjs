@@ -23,16 +23,57 @@ const MUNICIPIOS_DIR = join(OUT_DIR, "municipios");
 // EstatisticasTransacoesPix, ~385k em TransacoesPixPorMunicipio).
 const DEFAULT_TOP = 500000;
 
+// O gateway do Olinda devolve 504 de forma intermitente nas consultas grandes
+// (centenas de milhares de linhas). Como é instabilidade do lado do BCB, a
+// estratégia é tentar de novo com espera crescente antes de desistir.
+// Retentável: erro de rede, timeout, HTTP 5xx/429 e JSON inválido/truncado.
+// Não retentável: HTTP 4xx (erro de URL/parâmetro — repetir não resolve).
+const MAX_TENTATIVAS = 4;
+const ESPERAS_MS = [30_000, 60_000, 120_000];
+const TIMEOUT_MS = 5 * 60_000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function erroHttp(entity, status) {
+  const err = new Error(`${entity}: HTTP ${status}`);
+  err.retentavel = status >= 500 || status === 429;
+  return err;
+}
+
 async function fetchAll(entity, functionParam, top = DEFAULT_TOP) {
   const url = `${BASE}/${entity}${functionParam ? `(${functionParam})` : ""}?$format=json&$top=${top}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${entity}: HTTP ${res.status}`);
-  const json = await res.json();
-  const rows = json.value;
-  if (rows.length === top) {
-    console.warn(`${entity}: retornou exatamente $top=${top} linhas — pode estar truncado, considere aumentar o limite.`);
+
+  for (let tentativa = 1; tentativa <= MAX_TENTATIVAS; tentativa++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (!res.ok) {
+        await res.body?.cancel();
+        throw erroHttp(entity, res.status);
+      }
+      const json = await res.json();
+      const rows = json.value;
+      if (!Array.isArray(rows)) {
+        const err = new Error(`${entity}: resposta sem array "value"`);
+        err.retentavel = true;
+        throw err;
+      }
+      if (rows.length === top) {
+        console.warn(`${entity}: retornou exatamente $top=${top} linhas — pode estar truncado, considere aumentar o limite.`);
+      }
+      if (tentativa > 1) console.log(`${entity}: OK na tentativa ${tentativa}/${MAX_TENTATIVAS}.`);
+      return rows;
+    } catch (err) {
+      const retentavel = err.retentavel ?? true;
+      if (!retentavel || tentativa === MAX_TENTATIVAS) throw err;
+      const espera = ESPERAS_MS[tentativa - 1];
+      console.warn(
+        `${entity}: tentativa ${tentativa}/${MAX_TENTATIVAS} falhou (${err.message}). Nova tentativa em ${espera / 1000}s...`
+      );
+      await sleep(espera);
+    }
   }
-  return rows;
 }
 
 function round2(n) {
